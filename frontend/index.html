@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Escorts Kubota | Automation Warranty Claim Program</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <aside class="sidebar">
+        <div class="brand-block">
+          <img class="brand-logo" src="/assets/Kubota-Logo.svg.png" alt="Kubota logo" />
+          <div>
+            <h1>Escorts Kubota</h1>
+            <p>Automation Warranty Claim Program</p>
+          </div>
+        </div>
+
+        <nav class="nav-list" aria-label="Primary">
+          <button class="nav-item active" type="button" data-page-target="claim-intake">Claim Intake</button>
+          <button class="nav-item" type="button" data-page-target="ocr-verification">OCR Verification</button>
+          <button class="nav-item" type="button" data-page-target="warranty-records">Warranty Records</button>
+          <button class="nav-item" type="button" data-page-target="claim-history">Claim History</button>
+        </nav>
+
+        <div class="system-card" title="OCR, CNN, CSV warranty lookup">
+          <span class="status-dot"></span>
+          <strong>Backend pipeline online</strong>
+        </div>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <span class="eyebrow">Warranty Operations</span>
+            <h2>Product Claim Verification</h2>
+          </div>
+          <div class="topbar-actions">
+            <img src="/assets/ESCORTS.NS.png" alt="Escorts logo" />
+            <span>Claim Desk</span>
+          </div>
+        </header>
+
+        <section class="page-view active" id="claim-intake">
+          <div class="content-grid">
+            <section class="claim-panel">
+              <div class="section-title">
+                <div>
+                  <h3>Upload Claim File</h3>
+                  <p>Enter a user ID and upload the image to match the user, product, warranty, and model pipeline.</p>
+                </div>
+              </div>
+
+              <label class="upload-zone" for="claimImage" id="uploadZone">
+                <input id="claimImage" type="file" accept="image/*" />
+                <div class="upload-empty" id="uploadEmpty">
+                  <span class="upload-icon">+</span>
+                  <strong>Choose image</strong>
+                  <small>JPG, PNG, JPEG &middot; or drag and drop</small>
+                </div>
+                <img id="previewImage" alt="Uploaded claim preview" hidden />
+                <div class="file-chip" id="fileChip" hidden>
+                  <span id="fileChipName">-</span>
+                  <button type="button" id="clearFile" aria-label="Remove image">✕</button>
+                </div>
+              </label>
+
+              <div class="field-group" id="userIdGroup">
+                <label for="userId">User ID</label>
+                <input id="userId" type="text" placeholder="Example: U039" autocomplete="off" />
+                <span class="field-hint">User ID not found in warranty records</span>
+              </div>
+
+              <div class="field-group" id="purchaseIdGroup">
+                <label for="purchaseId">Purchase ID</label>
+                <input id="purchaseId" type="text" placeholder="Example: P011" autocomplete="off" />
+                <span class="field-hint">Purchase ID not found for this user</span>
+              </div>
+
+              <button class="primary-action" id="checkClaim" type="button">
+                <span class="btn-label">Run OCR Verification</span>
+                <span class="btn-spinner" hidden></span>
+              </button>
+            </section>
+
+            <section class="result-panel" aria-live="polite">
+              <div class="section-title">
+                <div>
+                  <h3>Verification Result</h3>
+                  <p>User, product, warranty, OCR, and model-pipeline result.</p>
+                </div>
+              </div>
+
+              <div class="result-state empty" id="resultState">
+                <svg class="state-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                  <rect x="8" y="6" width="32" height="36" rx="4" stroke="currentColor" stroke-width="2"/>
+                  <path d="M16 18h16M16 26h16M16 34h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <strong>Waiting for claim details</strong>
+                <p>Upload an image and enter a user ID to show the matching user record.</p>
+              </div>
+
+              <div class="result-state loading" id="resultLoading" hidden>
+                <span class="loading-spinner"></span>
+                <strong>Processing claim</strong>
+                <p>Loading OCR and CNN models. The first check can take about one minute.</p>
+              </div>
+
+              <div class="result-details" id="resultDetails" hidden>
+                <div class="result-source">
+                  <img id="resultThumb" alt="Processed claim image" />
+                  <span id="resultFileName">-</span>
+                </div>
+
+                <div class="decision-banner active" id="decisionBanner">
+                  <span class="banner-icon" id="bannerIcon">✓</span>
+                  <div>
+                    <span id="bannerLabel">OCR Verification</span>
+                    <strong id="bannerMessage">User record matched.</strong>
+                  </div>
+                </div>
+
+                <div class="detail-section">
+                  <h4>Customer</h4>
+                  <div class="details-grid compact">
+                    <div>
+                      <span>User ID</span>
+                      <strong id="resultUser">-</strong>
+                    </div>
+                    <div>
+                      <span>Customer</span>
+                      <strong id="customerName">-</strong>
+                    </div>
+                    <div>
+                      <span>Email</span>
+                      <strong id="customerEmail">-</strong>
+                    </div>
+                    <div>
+                      <span>Phone</span>
+                      <strong id="customerPhone">-</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="detail-section">
+                  <h4>Product &amp; Warranty</h4>
+                  <div class="details-grid compact">
+                    <div>
+                      <span>Product ID</span>
+                      <strong id="productId">-</strong>
+                    </div>
+                    <div>
+                      <span>Model</span>
+                      <strong id="modelName">-</strong>
+                    </div>
+                    <div>
+                      <span>Category</span>
+                      <strong id="category">-</strong>
+                    </div>
+                    <div>
+                      <span>Purchase Date</span>
+                      <strong id="purchaseDate">-</strong>
+                    </div>
+                    <div>
+                      <span>Warranty Up To</span>
+                      <strong id="warrantyEnd">-</strong>
+                    </div>
+                    <div>
+                      <span>Warranty Period</span>
+                      <strong id="warrantyPeriod">-</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="detail-section" id="confidenceSection" hidden>
+                  <h4>Model Match Confidence</h4>
+                  <div class="confidence-list" id="confidenceList"></div>
+                </div>
+
+                <details class="raw-ocr" id="rawOcrBlock" hidden>
+                  <summary>View raw OCR &amp; image data</summary>
+                  <div class="details-grid compact wide-only">
+                    <div>
+                      <span>Uploaded Image</span>
+                      <strong id="uploadedImageName">-</strong>
+                    </div>
+                    <div>
+                      <span>Image Type</span>
+                      <strong id="imageType">-</strong>
+                    </div>
+                    <div>
+                      <span>Image Size</span>
+                      <strong id="imageSize">-</strong>
+                    </div>
+                    <div>
+                      <span>Detected Product ID</span>
+                      <strong id="detectedProductId">-</strong>
+                    </div>
+                    <div>
+                      <span>Detected Model</span>
+                      <strong id="detectedModel">-</strong>
+                    </div>
+                    <div>
+                      <span>Serial Number</span>
+                      <strong id="serialNumber">-</strong>
+                    </div>
+                    <div>
+                      <span>Company Brand Keywords</span>
+                      <strong id="brandKeywords">-</strong>
+                    </div>
+                    <div>
+                      <span>Other Brand Keywords</span>
+                      <strong id="otherKeywords">-</strong>
+                    </div>
+                    <div>
+                      <span>Company Product</span>
+                      <strong id="companyProduct">-</strong>
+                    </div>
+                    <div>
+                      <span>Defect CNN</span>
+                      <strong id="defectCnn">-</strong>
+                    </div>
+                  </div>
+                  <p class="ocr-raw-text"><span>OCR Text</span><span id="ocrRawText">-</span></p>
+                </details>
+
+                <div class="pipeline-list" id="pipelineList">
+                  <div><span class="check"></span> Image uploaded for OCR verification</div>
+                  <div><span class="check"></span> User ID matched with warranty CSV records</div>
+                  <div><span class="check"></span> Product model checked against model pipeline data</div>
+                  <div><span class="check"></span> Product image checked for visible damage</div>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <section class="page-view" id="ocr-verification" hidden>
+          <section class="result-panel full-panel" aria-live="polite">
+            <div class="section-title">
+                <div>
+                <h3>OCR Verification</h3>
+                <p>Latest OCR verification result from the uploaded image and user ID.</p>
+              </div>
+            </div>
+            <div class="result-state" id="ocrPageState">
+              <svg class="state-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <rect x="6" y="10" width="36" height="26" rx="4" stroke="currentColor" stroke-width="2"/>
+                <path d="M14 20h20M14 26h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+              </svg>
+              <strong>No OCR result yet</strong>
+              <p>Run verification from Claim Intake to show the user record here.</p>
+            </div>
+          </section>
+        </section>
+
+        <section class="page-view" id="warranty-records" hidden>
+          <section class="result-panel full-panel" aria-live="polite">
+            <div class="section-title">
+                <div>
+                <h3>Warranty Records</h3>
+                <p>User, purchase, product, and warranty period matched by user ID.</p>
+              </div>
+            </div>
+            <div class="result-state" id="warrantyPageState">
+              <svg class="state-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M24 6l16 7v9c0 10-6.8 17.6-16 20-9.2-2.4-16-10-16-20v-9l16-7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M18 24l4 4 8-9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <strong>No user selected</strong>
+              <p>Enter a user ID in Claim Intake to load the customer record.</p>
+            </div>
+          </section>
+        </section>
+
+        <section class="page-view" id="claim-history" hidden>
+          <section class="result-panel full-panel" aria-live="polite">
+            <div class="section-title">
+                <div>
+                <h3>Claim History</h3>
+                <p>Recent verification searches from this browser session.</p>
+              </div>
+            </div>
+            <div class="result-state" id="historyPageState">
+              <svg class="state-icon" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M24 8a16 16 0 1 0 11.3 27.3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                <path d="M24 14v10l7 5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M8 8v8h8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <strong>No claim history</strong>
+              <p>Completed user-ID checks will appear here.</p>
+            </div>
+          </section>
+        </section>
+      </section>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

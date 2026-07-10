@@ -1,0 +1,15 @@
+samsung
+lg
+mi
+xiaomi
+oneplus
+tcl
+hisense
+panasonic
+philips
+realme
+vu
+iffalcon
+haier
+toshiba
+sharp
