@@ -15,19 +15,12 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
-
 try:
-    from backend.product_ocr_checker import (
-        DEFAULT_OTHER_BRAND_KEYWORDS,
-        DEFAULT_SONY_KEYWORDS,
-        find_keyword_matches,
-        load_keywords,
-        normalize_text,
-        read_text_from_image,
-        clean_ocr_text,
+    from backend.model_predictor import (
+        check_escorts_product, classify_brand, classify_product, BRAND_CONFIDENCE_THRESHOLD
     )
-    from backend.train_product_cnn import DEFAULT_MODEL_PATH, predict_image_result
-    from backend.defect_detector import run_confirmed_defect_check, skipped_defect_check
+    from backend.product_ocr_checker import read_text_from_image, clean_ocr_text, is_valid_ocr_text
+    from backend.defect_detector import skipped_defect_check
     from backend.warranty_claim_checker import (
         DEFAULT_PRODUCTS,
         DEFAULT_PURCHASES,
@@ -39,18 +32,14 @@ try:
 except ModuleNotFoundError as exc:
     if exc.name != "backend":
         raise
-
-    from product_ocr_checker import (
-        DEFAULT_OTHER_BRAND_KEYWORDS,
-        DEFAULT_SONY_KEYWORDS,
-        find_keyword_matches,
-        load_keywords,
-        normalize_text,
-        read_text_from_image,
-        clean_ocr_text,
+    from model_predictor import (
+        check_escorts_product,
+        classify_brand,
+        classify_product,
+        BRAND_CONFIDENCE_THRESHOLD,
     )
-    from train_product_cnn import DEFAULT_MODEL_PATH, predict_image_result
-    from defect_detector import run_confirmed_defect_check, skipped_defect_check
+    from product_ocr_checker import read_text_from_image, clean_ocr_text, is_valid_ocr_text
+    from defect_detector import skipped_defect_check
     from warranty_claim_checker import (
         DEFAULT_PRODUCTS,
         DEFAULT_PURCHASES,
@@ -283,68 +272,68 @@ def run_claim_pipeline(user_id: str, purchase_id: str, image_path: Path) -> dict
         return {"error": f"Purchase ID {purchase_id} does not belong to user ID {user_id}."}
 
     user = user_matches.iloc[0]
+    purchase = purchase_matches.iloc[0]
+    product_matches = products[products["product_id"] == purchase["product_id"]]
+    product = product_matches.iloc[0] if not product_matches.empty else None
 
+    # Purana (comment kar do, delete mat karo — rollback ke liye)
+    # is_escorts, escorts_confidence = check_escorts_product(str(image_path))
+    # if is_escorts:
+    #     brand_series, brand_confidence = classify_brand(str(image_path))
+
+    # Naya
+    is_escorts, brand_series, confidence = classify_product(str(image_path))
+
+    if not is_escorts:
+        cnn_result = skipped_product_check("CNN determined this is not an Escorts product.")
+    else:
+        cnn_result = {
+            "error": None,
+            "skipped": False,
+            "predictedClass": brand_series,
+            "confidence": confidence,
+            "unknownThreshold": BRAND_CONFIDENCE_THRESHOLD,
+            "isConfident": confidence >= BRAND_CONFIDENCE_THRESHOLD,
+            "topPredictions": [],
+        }
+
+    company_product_confirmed = is_escorts and bool(cnn_result.get("isConfident"))
+
+
+
+    # Step 3: OCR
     ocr_text = read_ocr_text(image_path)
     detected_product_id, detected_model_name, serial_number = detect_product_details_from_ocr(
         ocr_text,
         products,
         purchases,
     )
-    purchase = purchase_matches.iloc[0]
-    product_matches = products[products["product_id"] == purchase["product_id"]]
-    product = product_matches.iloc[0] if not product_matches.empty else None
 
-    normalized_text = normalize_text(ocr_text)
-    sony_matches = find_keyword_matches(normalized_text, load_keywords(DEFAULT_SONY_KEYWORDS))
-    other_brand_matches = find_keyword_matches(
-        normalized_text,
-        load_keywords(DEFAULT_OTHER_BRAND_KEYWORDS),
-    )
-
-    if other_brand_matches:
-        cnn_result = skipped_product_check("Other brand detected by OCR.")
-    else:
-        cnn_result = run_cnn_check(image_path)
-
-    company_product_confirmed = (
-        not other_brand_matches
-        and (bool(sony_matches) or bool(cnn_result.get("isConfident")))
-    )
     warranty_end = parse_record_date(purchase["warranty_end"])
     days_left = (warranty_end - date.today()).days
     expected_model = str(purchase["model_name"])
     expected_product_id = str(purchase["product_id"])
+
     product_id_match = (
         detected_product_id is not None
-        and normalize_text(detected_product_id) == normalize_text(expected_product_id)
+        and normalize_text_local(detected_product_id) == normalize_text_local(expected_product_id)
     )
     model_match = (
         detected_model_name is not None
-        and normalize_text(detected_model_name) == normalize_text(expected_model)
+        and normalize_text_local(detected_model_name) == normalize_text_local(expected_model)
     )
     cnn_model_match = (
         bool(cnn_result.get("isConfident"))
-        and normalize_text(cnn_result.get("predictedClass") or "") == normalize_text(expected_model)
+        and normalize_text_local(cnn_result.get("predictedClass") or "") == normalize_text_local(expected_model)
     )
     image_matches_user_product = product_id_match or model_match or cnn_model_match
 
-    if other_brand_matches:
-        defect_result = skipped_defect_check("Other brand detected by OCR.")
-    elif not cnn_result.get("isConfident"):
-        defect_result = skipped_defect_check("Product model CNN was not confirmed.")
-    elif not company_product_confirmed:
-        defect_result = skipped_defect_check("Company product was not confirmed.")
-    elif not image_matches_user_product:
-        defect_result = skipped_defect_check("Uploaded image does not match the user warranty record.")
-    elif days_left < 0:
-        defect_result = skipped_defect_check("Warranty is expired.")
-    else:
-        defect_result = run_confirmed_defect_check(image_path)
+    # Defect check — not built yet for tractors, always skipped for now
+    defect_result = skipped_defect_check("Defect detection model not yet trained for tractors (Phase 2).")
 
     decision = build_decision(
+        is_escorts=is_escorts,
         ocr_text=ocr_text,
-        sony_matches=sony_matches,
-        other_brand_matches=other_brand_matches,
         detected_model_name=detected_model_name,
         expected_model=expected_model,
         detected_product_id=detected_product_id,
@@ -356,36 +345,19 @@ def run_claim_pipeline(user_id: str, purchase_id: str, image_path: Path) -> dict
         defect_result=defect_result,
         company_product_confirmed=company_product_confirmed,
     )
-    print("Pipeline finished")
 
     return {
         "user": series_to_dict(user),
         "purchase": series_to_dict(purchase),
         "product": series_to_dict(product) if product is not None else None,
         "decision": decision,
-        "warranty": {
-            "active": days_left >= 0,
-            "daysLeft": days_left,
-        },
+        "warranty": {"active": days_left >= 0, "daysLeft": days_left},
         "ocr": {
             "text": ocr_text or "[no text detected]",
             "uploadedBytes": upload_size,
-            "sonyMatches": sony_matches,
-            "otherBrandMatches": other_brand_matches,
             "detectedProductId": detected_product_id,
             "detectedModelName": detected_model_name,
             "serialNumber": serial_number,
-            "modelPipeline": (
-                image_match_message(
-                    expected_model=expected_model,
-                    expected_product_id=expected_product_id,
-                    detected_model_name=detected_model_name,
-                    detected_product_id=detected_product_id,
-                    cnn_result=cnn_result,
-                    cnn_model_match=cnn_model_match,
-                    image_matches_user_product=image_matches_user_product,
-                )
-            ),
             "matchMethods": {
                 "ocrProductId": product_id_match,
                 "ocrModel": model_match,
@@ -396,15 +368,13 @@ def run_claim_pipeline(user_id: str, purchase_id: str, image_path: Path) -> dict
         "defect": defect_result,
         "companyProduct": {
             "confirmed": company_product_confirmed,
-            "method": (
-                "ocr"
-                if sony_matches
-                else "product_cnn"
-                if cnn_result.get("isConfident")
-                else None
-            ),
+            "method": "product_cnn" if cnn_result.get("isConfident") else None,
         },
-}
+    }
+
+
+def normalize_text_local(text: str) -> str:
+    return "".join(ch.lower() for ch in text if ch.isalnum())
 
 
 def parse_record_date(value: Any) -> date:
@@ -447,9 +417,17 @@ def image_match_message(
 def read_ocr_text(image_path: Path) -> str:
     text = read_text_from_image(image_path)
     if text.strip():
-        return clean_ocr_text(text)
-    isolated_text = read_ocr_text_isolated(image_path)
-    return clean_ocr_text(isolated_text or text)
+        cleaned = clean_ocr_text(text)
+    else:
+        isolated_text = read_ocr_text_isolated(image_path)
+        cleaned = clean_ocr_text(isolated_text or text)
+
+    valid = is_valid_ocr_text(cleaned)
+    print(f"DEBUG: OCR valid={valid}, length={len(cleaned)}, preview={cleaned[:100]}")
+
+    if not valid:
+        return ""
+    return cleaned
 
 
 def read_ocr_text_isolated(image_path: Path) -> str:
@@ -517,9 +495,8 @@ def run_cnn_check(image_path: Path) -> dict:
 
 
 def build_decision(
+    is_escorts: bool,
     ocr_text: str,
-    sony_matches: list[str],
-    other_brand_matches: list[str],
     detected_model_name: str | None,
     expected_model: str,
     detected_product_id: str | None,
@@ -531,32 +508,24 @@ def build_decision(
     defect_result: dict,
     company_product_confirmed: bool,
 ) -> dict:
-    if other_brand_matches:
+    if not is_escorts:
         return {
             "status": "not_company",
             "approved": False,
-            "title": "Not our company product",
-            "message": f"Detected other brand keyword(s): {', '.join(other_brand_matches)}.",
+            "title": "Not an Escorts product",
+            "message": "The image classifier identified this as a non-Escorts product.",
         }
 
-    if not ocr_text.strip() and not company_product_confirmed:
+    if not cnn_result.get("isConfident"):
         return {
-            "status": "ocr_unreadable",
+            "status": "brand_not_confirmed",
             "approved": False,
-            "title": "OCR text not detected",
-            "message": "Please upload a clearer product label image with Sony, Bravia, model, or serial text visible.",
-        }
-
-    if not sony_matches and not company_product_confirmed:
-        return {
-            "status": "not_company",
-            "approved": False,
-            "title": "Not our company product",
-            "message": "OCR did not detect Sony or Bravia text in the uploaded image.",
+            "title": "Brand/series not confirmed",
+            "message": "Brand classification CNN was not confident enough.",
         }
 
     if not image_matches_user_product:
-        detected = detected_model_name or detected_product_id or "unknown product"
+        detected = detected_model_name or detected_product_id or cnn_result.get("predictedClass") or "unknown product"
         return {
             "status": "not_user_product",
             "approved": False,
@@ -572,62 +541,12 @@ def build_decision(
             "message": f"Product matched, but warranty expired {abs(days_left)} day(s) ago.",
         }
 
-    if cnn_result.get("error"):
-        return {
-            "status": "product_cnn_unavailable",
-            "approved": False,
-            "title": "Product CNN unavailable",
-            "message": f"Product model CNN could not run: {cnn_result.get('error')}",
-        }
-
-    if not cnn_result.get("isConfident"):
-        return {
-            "status": "product_model_not_confirmed",
-            "approved": False,
-            "title": "Product model not confirmed",
-            "message": "Warranty record matched, but the product CNN was not confident enough to confirm the model.",
-        }
-
-    if defect_result.get("error"):
-        return {
-            "status": "defect_cnn_unavailable",
-            "approved": False,
-            "title": "Defect CNN unavailable",
-            "message": f"Product model confirmed, but defect CNN could not run: {defect_result.get('error')}",
-        }
-
-    if defect_result.get("skipped"):
-        return {
-            "status": "defect_check_skipped",
-            "approved": False,
-            "title": "Defect check skipped",
-            "message": defect_result.get("reason") or "Defect CNN was not run.",
-        }
-
-    if not defect_result.get("isConfident"):
-        return {
-            "status": "defect_not_confirmed",
-            "approved": False,
-            "title": "Defect not confirmed",
-            "message": "Product model confirmed, but the defect CNN was not confident enough.",
-        }
-
-    if not defect_result.get("isDefective"):
-        return {
-            "status": "no_defect_detected",
-            "approved": False,
-            "title": "No defect detected",
-            "message": "Product model and warranty matched, but the defect CNN classified the image as non-defective.",
-        }
-
     return {
         "status": "approved_for_review",
         "approved": True,
-        "title": "Defect detected",
-        "message": f"Product, warranty, and defect checks passed. {days_left} day(s) left.",
+        "title": "Claim eligible",
+        "message": f"Product and warranty checks passed. {days_left} day(s) left.",
     }
-
-
 def series_to_dict(row) -> dict:
     return {key: "" if value != value else value for key, value in row.to_dict().items()}
 

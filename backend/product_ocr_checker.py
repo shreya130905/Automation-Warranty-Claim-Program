@@ -163,9 +163,10 @@ def read_text_from_image(image_path: Path) -> str:
         return ""
 
 
-def read_text_with_tesseract(candidate_paths: list[Path]) -> str:
+def read_text_with_tesseract(candidate_paths: list[Path], min_confidence: int = 75) -> str:
     try:
         import pytesseract
+        from pytesseract import Output
     except ImportError:
         return ""
 
@@ -174,19 +175,35 @@ def read_text_with_tesseract(candidate_paths: list[Path]) -> str:
         return ""
     pytesseract.pytesseract.tesseract_cmd = tesseract_command
 
-    results = []
+    best_result = ""
     for candidate_path in candidate_paths:
         try:
-            text = pytesseract.image_to_string(
+            data = pytesseract.image_to_data(
                 str(candidate_path),
                 lang="eng",
                 config="--psm 6",
+                output_type=Output.DICT,
             )
         except (OSError, RuntimeError, pytesseract.TesseractError):
             continue
-        if text.strip():
-            results.append(text.strip())
-    return " ".join(dict.fromkeys(results))
+
+        confident_words = []
+        for word, conf in zip(data.get("text", []), data.get("conf", [])):
+            word = word.strip()
+            if not word:
+                continue
+            try:
+                conf_value = float(conf)
+            except (TypeError, ValueError):
+                continue
+            if conf_value >= min_confidence:
+                confident_words.append(word)
+
+        candidate_text = " ".join(confident_words).strip()
+        if len(candidate_text) > len(best_result):
+            best_result = candidate_text
+
+    return best_result
 
 
 def find_tesseract_command() -> str | None:
@@ -273,6 +290,26 @@ def build_ocr_candidates(image_path: Path) -> list[Path]:
 
     return candidates
 
+def is_valid_ocr_text(text: str, min_length: int = 4) -> bool:
+    """Check if OCR text has at least one substantial token, not just noise fragments."""
+    cleaned = text.strip()
+    if len(cleaned) < min_length:
+        return False
+
+    tokens = re.findall(r"[A-Za-z0-9]+", cleaned)
+    if not tokens:
+        return False
+
+    long_tokens = [t for t in tokens if len(t) >= 4]
+    if not long_tokens:
+        return False
+
+    total_chars = sum(len(t) for t in tokens)
+    long_chars = sum(len(t) for t in long_tokens)
+    if total_chars == 0 or (long_chars / total_chars) < 0.5:
+        return False
+
+    return True
 
 def check_product_image(
     image_path: Path,
