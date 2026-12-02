@@ -71,9 +71,6 @@ def model_ocr_match_score(candidate: str, normalized_text: str, compact_text: st
 
 
 def extract_product_id(text: str) -> str | None:
-    match = re.search(r"\bsony\s*[-_ ]?\s*(\d{1,5})\b", text, flags=re.IGNORECASE)
-    if match:
-        return f"SONY{int(match.group(1)):03d}"
     return None
 
 
@@ -327,8 +324,8 @@ def main() -> None:
     parser.add_argument("--name", help="Customer name.")
     parser.add_argument("--phone", help="Customer phone number.")
     parser.add_argument("--email", help="Customer email.")
-    parser.add_argument("--product-id", help="Optional product ID fallback, e.g. SONY026.")
-    parser.add_argument("--model-name", help="Preferred model number/name, e.g. A80L or BRAVIA 2.")
+    parser.add_argument("--product-id", help="Optional product ID fallback.")
+    parser.add_argument("--model-name", help="Preferred model number/name.")
     parser.add_argument("--image", type=Path, help="Optional image containing product ID/model text.")
     parser.add_argument("--users", type=Path, default=DEFAULT_USERS)
     parser.add_argument("--products", type=Path, default=DEFAULT_PRODUCTS)

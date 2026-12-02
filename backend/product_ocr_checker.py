@@ -6,16 +6,6 @@ import re
 import shutil
 import tempfile
 from pathlib import Path
-
-try:
-    from backend.train_product_cnn import DEFAULT_MODEL_PATH, predict_image
-except ImportError:
-    from train_product_cnn import DEFAULT_MODEL_PATH, predict_image
-
-
-BACKEND_DIR = Path(__file__).resolve().parent
-DEFAULT_SONY_KEYWORDS = BACKEND_DIR / "brand_rules" / "sony_keywords.txt"
-DEFAULT_OTHER_BRAND_KEYWORDS = BACKEND_DIR / "brand_rules" / "other_brand_keywords.txt"
 DEFAULT_UNKNOWN_THRESHOLD = 0.60
 COMMON_TESSERACT_PATHS = (
     Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe"),
@@ -311,73 +301,11 @@ def is_valid_ocr_text(text: str, min_length: int = 4) -> bool:
 
     return True
 
-def check_product_image(
-    image_path: Path,
-    model_path: Path,
-    sony_keywords_path: Path,
-    other_brand_keywords_path: Path,
-    unknown_threshold: float,
-    allow_cnn_without_ocr: bool,
-) -> None:
-    if not image_path.exists():
-        raise FileNotFoundError(f"Image not found: {image_path}")
-
-    sony_keywords = load_keywords(sony_keywords_path)
-    other_brand_keywords = load_keywords(other_brand_keywords_path)
-
-    print(f"Image: {image_path}")
-    print("\nReading text from image...")
-    ocr_text = read_text_from_image(image_path)
-    normalized_ocr_text = normalize_text(ocr_text)
-
-    print(f"OCR text: {ocr_text if ocr_text else '[no text detected]'}")
-
-    sony_matches = find_keyword_matches(normalized_ocr_text, sony_keywords)
-    other_brand_matches = find_keyword_matches(normalized_ocr_text, other_brand_keywords)
-
-    if other_brand_matches:
-        print("\nResult: Not our brand.")
-        print(f"Detected other brand keyword(s): {', '.join(other_brand_matches)}")
-        print("Please upload a clear and accurate Sony TV image.")
-        return
-
-    if sony_matches:
-        print("\nResult: Sony text detected.")
-        print(f"Detected Sony keyword(s): {', '.join(sony_matches)}")
-        print("\nRunning CNN model for Sony TV model prediction...")
-        predict_image(model_path, image_path, image_size=224, unknown_threshold=unknown_threshold)
-        return
-
-    print("\nResult: Brand/model text was not clearly detected.")
-    if allow_cnn_without_ocr:
-        print("Running CNN anyway because --allow-cnn-without-ocr was provided...")
-        predict_image(model_path, image_path, image_size=224, unknown_threshold=unknown_threshold)
-    else:
-        print("Please upload a clearer image showing SONY/BRAVIA/model text or product label.")
-
-
 def main() -> None:
-    parser = argparse.ArgumentParser(description="OCR-first Sony TV checker connected with CNN model.")
+    parser = argparse.ArgumentParser(description="Read text from an image.")
     parser.add_argument("--image", required=True, type=Path, help="Image to check.")
-    parser.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH)
-    parser.add_argument("--sony-keywords", type=Path, default=DEFAULT_SONY_KEYWORDS)
-    parser.add_argument("--other-brand-keywords", type=Path, default=DEFAULT_OTHER_BRAND_KEYWORDS)
-    parser.add_argument("--unknown-threshold", type=float, default=DEFAULT_UNKNOWN_THRESHOLD)
-    parser.add_argument(
-        "--allow-cnn-without-ocr",
-        action="store_true",
-        help="Run CNN even when OCR does not read Sony/Bravia/model text.",
-    )
     args = parser.parse_args()
-
-    check_product_image(
-        image_path=args.image,
-        model_path=args.model,
-        sony_keywords_path=args.sony_keywords,
-        other_brand_keywords_path=args.other_brand_keywords,
-        unknown_threshold=args.unknown_threshold,
-        allow_cnn_without_ocr=args.allow_cnn_without_ocr,
-    )
+    print(read_text_from_image(args.image))
 
 
 if __name__ == "__main__":

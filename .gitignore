@@ -1,7 +1,4 @@
 ﻿venv/
-TV_datasets/
-TV_datasets_augmented/
-TV_datasets_cleaned/
-TV_datasets_cleaned_dedup/
-defective_image_dataset/
-defective_image_dataset_cleaned/
+__pycache__/
+*.pyc
+tractor_datasets/

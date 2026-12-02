@@ -1,7 +1,35 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+# Prefer the project's own environment when the user starts this module with
+# a different global Python (for example, `python -m backend.api_server`).
+# This keeps TensorFlow, Pillow, pandas, and workbook dependencies aligned.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if __name__ == "__main__":
+    project_python = (
+        PROJECT_ROOT / "venv" / "Scripts" / "python.exe"
+        if os.name == "nt"
+        else PROJECT_ROOT / "venv" / "bin" / "python"
+    )
+    if project_python.is_file() and Path(sys.executable).resolve() != project_python.resolve():
+        print(f"Using project Python environment: {project_python}", flush=True)
+        raise SystemExit(
+            subprocess.call(
+                [str(project_python), "-m", "backend.api_server", *sys.argv[1:]],
+                cwd=PROJECT_ROOT,
+            )
+        )
+
 import json
+import io
+import importlib.util
 import mimetypes
+import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,9 +43,10 @@ from pathlib import Path
 from threading import Lock
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlparse
+from PIL import Image, UnidentifiedImageError
 try:
     from backend.model_predictor import (
-        check_escorts_product, classify_brand, classify_product, BRAND_CONFIDENCE_THRESHOLD
+        classify_product_detailed, BRAND_CONFIDENCE_THRESHOLD, combined_model,
     )
     from backend.product_ocr_checker import read_text_from_image, clean_ocr_text, is_valid_ocr_text
     from backend.defect_detector import skipped_defect_check
@@ -33,10 +62,9 @@ except ModuleNotFoundError as exc:
     if exc.name != "backend":
         raise
     from model_predictor import (
-        check_escorts_product,
-        classify_brand,
-        classify_product,
+        classify_product_detailed,
         BRAND_CONFIDENCE_THRESHOLD,
+        combined_model,
     )
     from product_ocr_checker import read_text_from_image, clean_ocr_text, is_valid_ocr_text
     from defect_detector import skipped_defect_check
@@ -49,7 +77,6 @@ except ModuleNotFoundError as exc:
         read_csv,
     )
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
 ASSETS_DIR = PROJECT_ROOT / "assets"
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -85,6 +112,15 @@ class UploadedFile:
     data: bytes
 
 
+class LocalThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if os.name == "nt" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def decoded_payload_bytes(payload: Any) -> bytes:
     if payload is None:
         return b""
@@ -110,6 +146,16 @@ class ClaimApiHandler(BaseHTTPRequestHandler):
             return
 
         # API: return claim history from Excel workbook
+        if request_path == "/api/health":
+            workbook_dependency_ready = importlib.util.find_spec("openpyxl") is not None
+            self.send_json({
+                "status": "ok" if workbook_dependency_ready else "degraded",
+                "modelReady": combined_model is not None,
+                "workbookReady": EXCEL_FILE.is_file() and workbook_dependency_ready,
+                "message": None if workbook_dependency_ready else "openpyxl is missing; run the app with its project environment.",
+            })
+            return
+
         if request_path == "/api/claim-history":
             try:
                 history_payload = read_claim_history()
@@ -149,8 +195,16 @@ class ClaimApiHandler(BaseHTTPRequestHandler):
             if len(image_item.data) > MAX_UPLOAD_BYTES:
                 self.send_json({"error": "Image is too large. Please upload an image under 10 MB."}, status=400)
                 return
+            try:
+                with Image.open(io.BytesIO(image_item.data)) as uploaded_image:
+                    uploaded_image.verify()
+            except (UnidentifiedImageError, OSError, ValueError):
+                self.send_json({"error": "The uploaded file is not a valid image. Choose a JPG, PNG, or WebP image."}, status=400)
+                return
 
-            suffix = Path(image_item.filename).suffix or ".jpg"
+            suffix = Path(image_item.filename).suffix.lower()
+            if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}:
+                suffix = ".jpg"
             with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as upload:
                 upload.write(image_item.data)
                 image_path = Path(upload.name)
@@ -260,15 +314,15 @@ def run_claim_pipeline(user_id: str, purchase_id: str, image_path: Path) -> dict
     products = read_csv(DEFAULT_PRODUCTS)
     purchases = read_csv(DEFAULT_PURCHASES)
 
-    user_matches = users[users["user_id"].str.upper() == user_id.upper()]
+    user_matches = users[users["user_id"].fillna("").astype(str).str.strip().str.casefold() == user_id.strip().casefold()]
     if user_matches.empty:
         return {"error": f"No user record exists for {user_id}."}
 
-    purchase_matches = purchases[purchases["purchase_id"].str.upper() == purchase_id.upper()]
+    purchase_matches = purchases[purchases["purchase_id"].fillna("").astype(str).str.strip().str.casefold() == purchase_id.strip().casefold()]
     if purchase_matches.empty:
         return {"error": f"No purchase or warranty record exists for {purchase_id}."}
 
-    if str(purchase_matches.iloc[0]["user_id"]).upper() != user_id.upper():
+    if str(purchase_matches.iloc[0]["user_id"]).strip().casefold() != user_id.strip().casefold():
         return {"error": f"Purchase ID {purchase_id} does not belong to user ID {user_id}."}
 
     user = user_matches.iloc[0]
@@ -277,25 +331,17 @@ def run_claim_pipeline(user_id: str, purchase_id: str, image_path: Path) -> dict
     product = product_matches.iloc[0] if not product_matches.empty else None
 
     # Purana (comment kar do, delete mat karo — rollback ke liye)
-    # is_escorts, escorts_confidence = check_escorts_product(str(image_path))
-    # if is_escorts:
-    #     brand_series, brand_confidence = classify_brand(str(image_path))
+    is_escorts, brand_series, confidence, top_predictions = classify_product_detailed(str(image_path))
 
-    # Naya
-    is_escorts, brand_series, confidence = classify_product(str(image_path))
-
-    if not is_escorts:
-        cnn_result = skipped_product_check("CNN determined this is not an Escorts product.")
-    else:
-        cnn_result = {
-            "error": None,
-            "skipped": False,
-            "predictedClass": brand_series,
-            "confidence": confidence,
-            "unknownThreshold": BRAND_CONFIDENCE_THRESHOLD,
-            "isConfident": confidence >= BRAND_CONFIDENCE_THRESHOLD,
-            "topPredictions": [],
-        }
+    cnn_result = {
+        "error": None,
+        "skipped": False,
+        "predictedClass": brand_series or "not_escorts",
+        "confidence": confidence,
+        "unknownThreshold": BRAND_CONFIDENCE_THRESHOLD,
+        "isConfident": confidence >= BRAND_CONFIDENCE_THRESHOLD,
+        "topPredictions": top_predictions,
+    }
 
     company_product_confirmed = is_escorts and bool(cnn_result.get("isConfident"))
 
@@ -548,7 +594,10 @@ def build_decision(
         "message": f"Product and warranty checks passed. {days_left} day(s) left.",
     }
 def series_to_dict(row) -> dict:
-    return {key: "" if value != value else value for key, value in row.to_dict().items()}
+    values = {key: "" if value != value else value for key, value in row.to_dict().items()}
+    if "phone" not in values and "ph_no" in values:
+        values["phone"] = values["ph_no"]
+    return values
 
 
 def save_claim_history(
@@ -721,8 +770,36 @@ def read_claim_history(max_records: int = 100) -> dict:
         return {"error": str(exc), "history": []}
 
 def main() -> None:
-    server = ThreadingHTTPServer(("localhost", 5000), ClaimApiHandler)
-    print("Warranty claim app running at http://localhost:5000", flush=True)
+    if importlib.util.find_spec("openpyxl") is None:
+        raise SystemExit(
+            "Missing dependency: openpyxl. Start the app with "
+            "venv\\Scripts\\python.exe -m backend.api_server, or install "
+            "the dependencies from requirements.txt."
+        )
+    if not EXCEL_FILE.is_file():
+        raise SystemExit(f"Warranty workbook not found: {EXCEL_FILE}")
+    host = os.environ.get("WARRANTY_HOST", "127.0.0.1")
+    requested_port = int(os.environ.get("WARRANTY_PORT", "5000"))
+    candidate_ports = (
+        [requested_port]
+        if "WARRANTY_PORT" in os.environ
+        else range(requested_port, min(requested_port + 11, 65536))
+    )
+    server = None
+    bind_error = None
+    for port in candidate_ports:
+        try:
+            server = LocalThreadingHTTPServer((host, port), ClaimApiHandler)
+            break
+        except OSError as exc:
+            bind_error = exc
+    if server is None:
+        raise SystemExit(
+            f"Could not start the warranty app on ports {requested_port}–{min(requested_port + 10, 65535)}: "
+            f"{bind_error}. Set WARRANTY_PORT to a free port and retry."
+        ) from bind_error
+    address = server.server_address
+    print(f"Warranty claim app running at http://{address[0]}:{address[1]}", flush=True)
     server.serve_forever()
 
 

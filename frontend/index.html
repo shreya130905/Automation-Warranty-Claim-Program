@@ -24,9 +24,9 @@
           <button class="nav-item" type="button" data-page-target="claim-history">Claim History</button>
         </nav>
 
-        <div class="system-card" title="OCR, CNN, CSV warranty lookup">
+        <div class="system-card" title="OCR, CNN, and Excel warranty lookup" id="systemStatus" aria-live="polite">
           <span class="status-dot"></span>
-          <strong>Backend pipeline online</strong>
+          <strong id="systemStatusText">Checking backend…</strong>
         </div>
       </aside>
 
@@ -68,13 +68,13 @@
 
               <div class="field-group" id="userIdGroup">
                 <label for="userId">User ID</label>
-                <input id="userId" type="text" placeholder="Example: U039" autocomplete="off" />
+                <input id="userId" type="text" placeholder="Example: U101" autocomplete="off" />
                 <span class="field-hint">User ID not found in warranty records</span>
               </div>
 
               <div class="field-group" id="purchaseIdGroup">
                 <label for="purchaseId">Purchase ID</label>
-                <input id="purchaseId" type="text" placeholder="Example: P011" autocomplete="off" />
+                <input id="purchaseId" type="text" placeholder="Example: P201" autocomplete="off" />
                 <span class="field-hint">Purchase ID not found for this user</span>
               </div>
 
@@ -206,11 +206,11 @@
                       <strong id="serialNumber">-</strong>
                     </div>
                     <div>
-                      <span>Company Brand Keywords</span>
+                      <span>Product Match Method</span>
                       <strong id="brandKeywords">-</strong>
                     </div>
                     <div>
-                      <span>Other Brand Keywords</span>
+                      <span>Classifier Confidence</span>
                       <strong id="otherKeywords">-</strong>
                     </div>
                     <div>

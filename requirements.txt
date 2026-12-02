@@ -1,0 +1,8 @@
+tensorflow>=2.17,<3
+numpy>=1.26,<3
+pandas>=2.2,<4
+openpyxl>=3.1,<4
+Pillow>=10,<14
+opencv-python>=4.8,<6
+pytesseract>=0.3.10,<1
+easyocr>=1.7,<2

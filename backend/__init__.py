@@ -1,1 +1,1 @@
-"""Backend package for Sony product claim checking."""
+"""Backend package for the tractor warranty claim application."""

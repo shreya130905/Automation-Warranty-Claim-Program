@@ -59,6 +59,8 @@ const pageViews = document.querySelectorAll(".page-view");
 const ocrPageState = document.getElementById("ocrPageState");
 const warrantyPageState = document.getElementById("warrantyPageState");
 const historyPageState = document.getElementById("historyPageState");
+const systemStatus = document.getElementById("systemStatus");
+const systemStatusText = document.getElementById("systemStatusText");
 
 let latestVerification = null;
 const claimHistory = [];
@@ -71,7 +73,7 @@ navItems.forEach((item) => {
 
 fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
-  if (file) handleFileSelected(file);
+  if (file && !handleFileSelected(file)) fileInput.value = "";
 });
 
 ["dragover", "dragenter"].forEach((evt) => {
@@ -93,14 +95,10 @@ uploadZone.addEventListener("drop", (e) => {
   uploadZone.classList.remove("drag-over");
   const file = e.dataTransfer?.files?.[0];
   if (!file) return;
-  if (!file.type.startsWith("image/")) {
-    showEmptyState("Unsupported file", "Please drop a JPG, PNG, or JPEG image.", true);
-    return;
-  }
+  if (!handleFileSelected(file)) return;
   const dt = new DataTransfer();
   dt.items.add(file);
   fileInput.files = dt.files;
-  handleFileSelected(file);
 });
 
 clearFileBtn.addEventListener("click", (e) => {
@@ -112,15 +110,25 @@ clearFileBtn.addEventListener("click", (e) => {
   uploadEmpty.hidden = false;
   fileChip.hidden = true;
   uploadZone.classList.remove("has-file");
+  latestVerification = null;
 });
 
 function handleFileSelected(file) {
+  if (!file.type.startsWith("image/")) {
+    showEmptyState("Unsupported file", "Choose a JPG, PNG, WebP, or another image file.", true);
+    return false;
+  }
+  if (file.size > 10 * 1024 * 1024) {
+    showEmptyState("Image is too large", "Choose an image under 10 MB.", true);
+    return false;
+  }
   previewImage.src = URL.createObjectURL(file);
   previewImage.hidden = false;
   uploadEmpty.hidden = true;
   fileChipName.textContent = file.name;
   fileChip.hidden = false;
   uploadZone.classList.add("has-file");
+  return true;
 }
 
 /* ---------------- Inline field validation ---------------- */
@@ -268,10 +276,11 @@ async function requestBackendVerification(value, purchaseValue, image) {
 }
 
 function getApiUrl() {
-  if (window.location.protocol === "file:" || window.location.port !== "5000") {
-    return "http://localhost:5000/api/check-claim";
-  }
-  return "/api/check-claim";
+  return `${getApiBaseUrl()}/api/check-claim`;
+}
+
+function getApiBaseUrl() {
+  return window.location.protocol === "file:" ? "http://127.0.0.1:5000" : "";
 }
 
 function setCheckingState(isChecking) {
@@ -326,7 +335,7 @@ function renderClaim(verification) {
   bannerMessage.textContent = decision?.message ?? "Image could not be verified against this user product.";
 
   renderConfidenceBars(cnn);
-  renderRawOcrBlock({ imageName, imageSize, imageType, ocr, defect, companyProduct });
+  renderRawOcrBlock({ imageName, imageSize, imageType, ocr, cnn, defect, companyProduct });
 
   resultLoading.hidden = true;
   resultState.hidden = true;
@@ -354,7 +363,7 @@ function renderConfidenceBars(cnn) {
     .join("");
 }
 
-function renderRawOcrBlock({ imageName, imageSize, imageType, ocr, defect, companyProduct }) {
+function renderRawOcrBlock({ imageName, imageSize, imageType, ocr, cnn, defect, companyProduct }) {
   rawOcrBlock.hidden = false;
 
   uploadedImageName.textContent = imageName || "-";
@@ -363,8 +372,10 @@ function renderRawOcrBlock({ imageName, imageSize, imageType, ocr, defect, compa
   detectedProductId.textContent = ocr?.detectedProductId || "-";
   detectedModel.textContent = ocr?.detectedModelName || "-";
   serialNumber.textContent = ocr?.serialNumber || "-";
-  brandKeywords.textContent = formatList(ocr?.sonyMatches);
-  otherKeywords.textContent = formatList(ocr?.otherBrandMatches);
+  brandKeywords.textContent = ocr?.matchMethods
+    ? Object.entries(ocr.matchMethods).filter(([, matched]) => matched).map(([method]) => method).join(", ") || "No product match"
+    : "-";
+  otherKeywords.textContent = formatPercent(cnn?.confidence);
 
   const isCompanyProduct = Boolean(companyProduct?.confirmed);
   companyProductEl.textContent = isCompanyProduct
@@ -593,12 +604,12 @@ function ocrSummaryMarkup({ imageName, imageSize, imageType, ocr, cnn, defect, c
         <strong>${escapeHtml(ocr.serialNumber ?? "-")}</strong>
       </div>
       <div>
-        <span>Company Brand Keywords</span>
-        <strong>${escapeHtml(formatList(ocr.sonyMatches))}</strong>
+        <span>Product Match Method</span>
+        <strong>${escapeHtml(ocr?.matchMethods ? Object.entries(ocr.matchMethods).filter(([, matched]) => matched).map(([method]) => method).join(", ") || "No product match" : "-")}</strong>
       </div>
       <div>
-        <span>Other Brand Keywords</span>
-        <strong>${escapeHtml(formatList(ocr.otherBrandMatches))}</strong>
+        <span>Classifier Confidence</span>
+        <strong>${escapeHtml(formatPercent(cnn?.confidence))}</strong>
       </div>
       <div>
         <span>Company Product</span>
@@ -606,7 +617,7 @@ function ocrSummaryMarkup({ imageName, imageSize, imageType, ocr, cnn, defect, c
       </div>
       <div class="wide">
         <span>Model Pipeline Match</span>
-        <strong>${escapeHtml(ocr.modelPipeline)}</strong>
+        <strong>${escapeHtml(ocr?.matchMethods ? Object.entries(ocr.matchMethods).filter(([, matched]) => matched).map(([method]) => method).join(", ") || "No product match" : "-")}</strong>
       </div>
       <div>
         <span>CNN Prediction</span>
@@ -675,9 +686,7 @@ function escapeHtml(value) {
 /* ---------------- Load claim history from backend on startup ---------------- */
 
 async function fetchClaimHistory() {
-  const url = window.location.protocol === "file:" || window.location.port !== "5000"
-    ? "http://localhost:5000/api/claim-history"
-    : "/api/claim-history";
+  const url = `${getApiBaseUrl()}/api/claim-history`;
 
   try {
     const res = await fetch(url);
@@ -743,3 +752,21 @@ async function fetchClaimHistory() {
 }
 
 fetchClaimHistory();
+checkBackendHealth();
+
+async function checkBackendHealth() {
+  try {
+    const response = await fetch(`${getApiBaseUrl()}/api/health`);
+    const health = await response.json();
+    if (!response.ok || health.status !== "ok" || !health.modelReady || !health.workbookReady) {
+      systemStatusText.textContent = "Backend setup incomplete";
+      systemStatus.classList.add("offline");
+      return;
+    }
+    systemStatusText.textContent = "Backend pipeline online";
+    systemStatus.classList.remove("offline");
+  } catch {
+    systemStatusText.textContent = "Backend not connected";
+    systemStatus.classList.add("offline");
+  }
+}

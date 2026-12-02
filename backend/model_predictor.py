@@ -1,10 +1,37 @@
 import numpy as np
+from pathlib import Path
+from tensorflow.keras.layers import Dense
 from tensorflow.keras.models import load_model
 from tensorflow.keras.preprocessing import image
 
-# Load both models once (at startup, not per-request)
-escorts_model = load_model("models/escorts_verifier2.h5")
-brand_model = load_model("models/tractor_brand_classifier2.h5")
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class CompatibleDense(Dense):
+    """Load H5 Dense configs written by Keras versions with extra metadata."""
+
+    @classmethod
+    def from_config(cls, config):
+        config = dict(config)
+        config.pop("quantization_config", None)
+        return super().from_config(config)
+
+
+def load_legacy_h5_model(path):
+    # Older Keras releases reject quantization_config even when its value is
+    # None. It does not affect inference for these unquantized checkpoints.
+    model_path = Path(path)
+    if not model_path.is_absolute():
+        model_path = PROJECT_ROOT / model_path
+    if not model_path.is_file():
+        raise FileNotFoundError(f"Required model checkpoint not found: {model_path}")
+    return load_model(str(model_path), compile=False, custom_objects={"Dense": CompatibleDense})
+
+# These checkpoints are used only by the separate legacy CLI workflow. Keep
+# them out of API startup: the active web API uses the combined classifier
+# below, and old H5 files may not deserialize with newer Keras versions.
+escorts_model = None
+brand_model = None
 
 BRAND_CLASSES = [
     "farmtrac_atom", "farmtrac_champion", "farmtrac_prorchard",
@@ -23,6 +50,9 @@ def preprocess_image(img_path):
 
 def check_escorts_product(img_path):
     """Returns (is_escorts: bool, confidence: float)"""
+    global escorts_model
+    if escorts_model is None:
+        escorts_model = load_legacy_h5_model("models/escorts_verifier2.h5")
     img_array = preprocess_image(img_path)
     pred = escorts_model.predict(img_array, verbose=0)[0][0]
     # class_indices: escorts=0, not_escorts=1 → sigmoid closer to 0 = escorts
@@ -32,6 +62,9 @@ def check_escorts_product(img_path):
 
 def classify_brand(img_path):
     """Returns (brand_series: str, confidence: float)"""
+    global brand_model
+    if brand_model is None:
+        brand_model = load_legacy_h5_model("models/tractor_brand_classifier2.h5")
     img_array = preprocess_image(img_path)
     pred = brand_model.predict(img_array, verbose=0)[0]
     class_idx = np.argmax(pred)
@@ -40,7 +73,7 @@ def classify_brand(img_path):
     return brand_series, confidence
  # new
 
-combined_model = load_model("models/tractor_combined_classifier_finetuned.h5")
+combined_model = load_legacy_h5_model("models/tractor_combined_classifier_finetuned.h5")
 
 COMBINED_CLASSES = [
     "farmtrac_atom", "farmtrac_champion", "farmtrac_prorchard",
@@ -51,12 +84,28 @@ COMBINED_CLASSES = [
 
 def classify_product(img_path):
     """Single call — returns (is_escorts, brand_or_none, confidence)"""
+    is_escorts, brand, confidence, _ = classify_product_detailed(img_path)
+    return is_escorts, brand, confidence
+
+
+def classify_product_detailed(img_path):
+    """Return the product decision and the three highest class scores."""
     img_array = preprocess_image(img_path)
     pred = combined_model.predict(img_array, verbose=0)[0]
+    if len(pred) != len(COMBINED_CLASSES):
+        raise ValueError(
+            f"Combined classifier returned {len(pred)} classes; "
+            f"expected {len(COMBINED_CLASSES)}. Check COMBINED_CLASSES against the checkpoint."
+        )
     class_idx = np.argmax(pred)
     confidence = float(pred[class_idx])
     predicted_class = COMBINED_CLASSES[class_idx]
+    top_indices = np.argsort(pred)[-3:][::-1]
+    top_predictions = [
+        {"className": COMBINED_CLASSES[index], "confidence": float(pred[index])}
+        for index in top_indices
+    ]
 
     is_escorts = predicted_class != "not_escorts"
     brand = predicted_class if is_escorts else None
-    return is_escorts, brand, confidence
+    return is_escorts, brand, confidence, top_predictions

@@ -116,6 +116,10 @@ input {
   flex: 0 0 auto;
 }
 
+.system-card.offline .status-dot {
+  background: #ef6262;
+}
+
 .system-card strong {
   font-size: 12px;
   font-weight: 600;
